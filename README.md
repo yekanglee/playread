@@ -7,10 +7,9 @@
 </p>
 
 <p align="center">
-  <a href="https://openreview.net/forum?id=V0FTBnDTUv">Paper</a> &nbsp;·&nbsp; arXiv (coming soon) &nbsp;·&nbsp; <a href="LICENSE">MIT License</a>
+  <a href="https://openreview.net/forum?id=V0FTBnDTUv">Paper</a> &nbsp;·&nbsp; arXiv (coming soon) &nbsp;·&nbsp;
+  <a href="https://huggingface.co/futurefrompast/playread">Checkpoints and results</a> &nbsp;·&nbsp; <a href="LICENSE">MIT License</a>
 </p>
-
-> The code, trained checkpoints and result files will be released in this repository soon.
 
 <p align="center"><img src="assets/teaser.png" width="100%" alt="Predicted payoff maps in the hill game"></p>
 
@@ -77,14 +76,125 @@ read from six matches, and predictions for every pairing were registered before 
 erred by 0.17 points per round, against 0.24 for a count table over recent moves, and the predicted exploiter of
 GLM-4-9B outscored it by 4.98 of a possible 5 points per round in the live match.
 
-## Release
+## Installation
 
-This repository will contain
+Python 3.10 or later and PyTorch 2.1 or later. The results of the paper were produced with Python 3.10, PyTorch 2.6
+and NumPy 2.1 on RTX 4080 and 4090 cards.
 
-- the PlayRead model with training and evaluation code for the four domains,
-- the baselines,
-- trained checkpoints and the result files behind every table and figure of the paper, with the script that produces
-  each.
+```bash
+git clone https://github.com/yekanglee/playread.git
+cd playread
+pip install -e .                 # hill game and Overcooked
+pip install -e ".[poker]"        # Leduc poker (OpenSpiel)
+pip install -e ".[ipd]"          # prisoner's dilemma (Axelrod library)
+pip install -e ".[llm]"          # language-model matches (OpenAI-compatible client)
+```
+
+## Checkpoints and result files
+
+Trained checkpoints and the result files behind every table and figure are on the
+[Hugging Face Hub](https://huggingface.co/futurefrompast/playread). The download script places them under `checkpoints/`
+and `results/`, where the scripts look for them, and checks every file against `MANIFEST.tsv`.
+
+```bash
+python scripts/download.py                    # everything, about 10 GB (7.7 GB of it Overcooked)
+python scripts/download.py --only results     # result files only, enough for every table and figure
+python scripts/download.py --only checkpoints --domain hill
+```
+
+A training script loads its checkpoint instead of training when the file exists, so with the checkpoints in place
+each script below only evaluates.
+
+## Quickstart
+
+Evaluate the released PlayRead reader on the 200 held-out strategies of the hill game, from 1, 6 and 18 recorded
+episodes, in the seen condition and in an unseen one:
+
+```bash
+python scripts/download.py --domain hill
+python experiments/hill/train_playread.py --train_seed 0
+```
+
+The log prints the Spearman correlation of each budget and condition, and the predictions are written to
+`results/hill/playread_<run name>.pt`. Without the checkpoint the same command trains the reader first (about 9 hours
+on one RTX 4080 with interactive imitation, about 2 hours with `--no_interactive`). The ground truth is part of the
+downloaded results and is produced by `experiments/hill/truth.py`.
+
+The model itself is a plain `nn.Module`:
+
+```python
+import torch
+from playread.models.playread import PlayRead
+
+model = PlayRead(keys="flat", window=1, d=128, dk=64, layers=4)
+model.load_state_dict(torch.load("checkpoints/hill/playread_flat-L1_x4500_d128_l4_ep300_dag2b0.5_ts0.ckpt"))
+```
+
+## Reproducing the paper
+
+Every script prints its usage with `--help`; the docstring at the top of each names the table or figure it produces
+and the settings of the paper. Result files are written under `results/<domain>/` with the names used in
+`MANIFEST.tsv`, and the figure scripts in `figures/` read them from there. Training is not bitwise reproducible on GPU,
+so retrained readers move a cell by about the seed spread the paper reports (at most 0.007 in Table 1); evaluating a
+released checkpoint reproduces the released predictions.
+
+**Hill game** (`experiments/hill/`)
+
+| Paper | Scripts |
+|---|---|
+| Table 1, PlayRead; Tables 2, 6 and 7, its ablations | `train_playread.py`, `tune_memory.py` |
+| Table 1, readers trained as published and the fine-tuned pretrained policy; Table 7 | `train_baselines.py`, `train_prompt_dt.py` |
+| Table 1, behavioral cloning | `train_bc.py` |
+| Table 1, the readout given the condition; Figure 1; Table 20 | `condition_readout.py` |
+| Table 1, PlayRead's memory with a readout | `readout_control.py` |
+| ground truth and its 2048-start reference | `truth.py`, `reference_truth.py` |
+| Table 2, the record of another strategy | `swapped_records.py` |
+| Table 7, context window and hybrid readers | `train_context_window.py`, `train_hybrid.py` |
+| Table 8 and the Table 1 ceiling | `heldout_conditions.py` |
+| Figure 4a and Figure 6, opponent search | `opponent_search.py`, `opponent_search_summary.py` |
+| Figure 4b and Table 9, weakest condition | `weakest_condition.py` |
+| Figure 4c and Table 10, round robin | `round_robin.py`, `round_robin_reference.py` |
+| Tables 11 and 12, PPO agents | `rl_agents.py`, `rl_evaluate.py`, `rl_tune_memory.py`, `rl_coverage.py`, `rl_diversity.py` |
+| Figure 7, closed-loop error | `diagnosis.py` |
+| Table 18, changed physics | `rule_change.py`, `rule_outcome_predictor.py`, `rule_report.py` |
+| Table 21, win-loss agreement | `winloss.py` |
+| appendices on records, design and play | `long_record.py`, `probe_choice.py`, `active_read.py`, `design_search.py`, `playtime_choice.py`, `target_pairing.py`, `make_validation.py` |
+
+**Overcooked** (`experiments/overcooked/`), Table 13 and Figure 5a,b. `train_ppo.py` and `train_proxies.py` build the
+agents, `make_data.py` the population of each layout, `train_reader.py` the readers, `memory_tuning.py` the tuned
+PlayRead, `bc_baseline.py` and `embedding_baseline.py` the per-strategy and outcome baselines, and `analysis.py` the
+table. `export_reference.py`, `replay_reference.py` and `verify_port.py` check the torch port against a clone of
+overcooked_ai.
+
+**Leduc poker** (`experiments/leduc/`), Tables 3 and 14 to 16. `train_reader.py` and `tune_memory.py` for Tables 3 and
+14, `solver_strategies.py` and `read_solver_strategies.py` for Table 15, `coverage.py` for Table 16.
+
+**Prisoner's dilemma and language models** (`experiments/ipd/`), Tables 17 and 19 and Figures 5c and 8.
+`train_reader.py`, `baselines.py`, `merge_baselines.py` and `memory_tuning.py` for the library strategies;
+`llm_collect.py` records a served model's matches, and `llm_predict.py`, `llm_live.py`, `llm_score.py`,
+`write_opponents.py` and `llm_analysis.py` give the frozen predictions, the live matches and their scores.
+`rule_change.py` and `rule_report.py` give Table 19.
+
+**Figures.** `python figures/make_all.py` draws every figure of the paper from the downloaded result files.
+
+## Repository layout
+
+```
+src/playread/
+  games/          hill game, Overcooked (a torch port of overcooked_ai), Leduc poker, prisoner's dilemma
+  strategies/     strategy families, probe panels and populations of each domain
+  data/           records, targets, splits and matchup tables
+  models/         PlayRead and the readers compared with it (context window, hybrid, Prompt-DT, domain readers)
+  baselines/      behavioral cloning, CNP and ANP readers, set encoder, embedding with a pairwise readout, ratings
+  training/       imitation with interactive matches, memory tuning on the record
+  evaluation/     payoff tables by play, metrics, result files, round robin, weakest condition
+  search/         opponent search through an inferred policy
+  rl/             PPO agents of the hill game and the readers that read them
+experiments/      one folder per domain, one script per experiment
+figures/          the scripts that draw the paper figures from the result files
+scripts/          download of checkpoints and results
+tests/            unit tests (pytest, CPU)
+```
 
 ## Citation
 
@@ -100,4 +210,6 @@ This repository will contain
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [MIT License](LICENSE). The Overcooked port follows
+[overcooked_ai](https://github.com/HumanCompatibleAI/overcooked_ai) (MIT) and is checked against it by
+`experiments/overcooked/verify_port.py`.
